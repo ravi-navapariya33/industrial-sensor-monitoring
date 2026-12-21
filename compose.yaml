@@ -1,0 +1,14 @@
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    ports: ["127.0.0.1:1883:1883"]
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+  node-red:
+    image: nodered/node-red:4.0.9
+    ports: ["127.0.0.1:1880:1880"]
+    environment:
+      FLOWS: flows.json
+    volumes:
+      - ./flows.json:/data/flows.json:ro
+    depends_on: [mqtt]
