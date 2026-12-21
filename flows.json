@@ -1,0 +1,144 @@
+[
+  {
+    "id": "tab",
+    "type": "tab",
+    "label": "Industrial telemetry",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "broker",
+    "type": "mqtt-broker",
+    "name": "Local Mosquitto",
+    "broker": "mqtt",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "sub",
+    "type": "mqtt in",
+    "z": "tab",
+    "name": "Sensor telemetry",
+    "topic": "factory/+/telemetry",
+    "qos": "1",
+    "datatype": "auto-detect",
+    "broker": "broker",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "x": 150,
+    "y": 100,
+    "wires": [
+      [
+        "validate"
+      ]
+    ]
+  },
+  {
+    "id": "validate",
+    "type": "function",
+    "z": "tab",
+    "name": "Validate, classify and store",
+    "func": "let v=msg.payload;\ntry {if(typeof v==='string') v=JSON.parse(v);} catch(e){return null;}\nif(!v || typeof v.device_id!=='string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(v.device_id) || typeof v.temperature_c!=='number' || typeof v.humidity_pct!=='number' || !Number.isFinite(v.temperature_c) || !Number.isFinite(v.humidity_pct) || v.temperature_c < -40 || v.temperature_c > 125 || v.humidity_pct<0 || v.humidity_pct>100) return null;\nconst status=v.temperature_c>=50 || v.humidity_pct>=80?'ALERT':'NORMAL';\nconst record={device_id:v.device_id,temperature_c:v.temperature_c,humidity_pct:v.humidity_pct,timestamp:typeof v.timestamp==='string' && Number.isFinite(Date.parse(v.timestamp))?v.timestamp:new Date().toISOString(),received_at:new Date().toISOString(),status};\nlet history=flow.get('history')||[]; history.push(record); history=history.slice(-100); flow.set('history',history);\nmsg.payload=record; return msg;",
+    "outputs": 1,
+    "x": 420,
+    "y": 100,
+    "wires": [
+      [
+        "debug"
+      ]
+    ]
+  },
+  {
+    "id": "debug",
+    "type": "debug",
+    "z": "tab",
+    "name": "Condition status",
+    "active": true,
+    "tosidebar": true,
+    "complete": "payload",
+    "x": 670,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "api",
+    "type": "http in",
+    "z": "tab",
+    "name": "Telemetry API",
+    "url": "/api/telemetry",
+    "method": "get",
+    "x": 140,
+    "y": 200,
+    "wires": [
+      [
+        "get"
+      ]
+    ]
+  },
+  {
+    "id": "get",
+    "type": "function",
+    "z": "tab",
+    "name": "Read recent history",
+    "func": "msg.payload=flow.get('history')||[]; msg.headers={'Cache-Control':'no-store','Content-Type':'application/json'}; return msg;",
+    "outputs": 1,
+    "x": 400,
+    "y": 200,
+    "wires": [
+      [
+        "response"
+      ]
+    ]
+  },
+  {
+    "id": "web",
+    "type": "http in",
+    "z": "tab",
+    "name": "Dashboard",
+    "url": "/monitor",
+    "method": "get",
+    "x": 140,
+    "y": 300,
+    "wires": [
+      [
+        "page"
+      ]
+    ]
+  },
+  {
+    "id": "page",
+    "type": "template",
+    "z": "tab",
+    "name": "Dashboard HTML",
+    "field": "payload",
+    "fieldType": "msg",
+    "format": "html",
+    "syntax": "plain",
+    "template": "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Industrial sensor monitoring</title><style>body{font:16px system-ui;background:#eef3f7;color:#17324e;max-width:1000px;margin:32px auto;padding:0 16px}section{background:white;padding:18px;border-radius:10px;margin:16px 0}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid #ddd}.alert{color:#a32a12}</style><h1>Industrial sensor monitoring</h1><p>Demo thresholds: temperature ≥ 50 °C or humidity ≥ 80%.</p><section id=\"latest\">Waiting for telemetry…</section><section><h2>Recent readings</h2><svg id=\"chart\" viewBox=\"0 0 800 180\" width=\"100%\" aria-label=\"Temperature trend\"></svg><table><thead><tr><th>Received (UTC)</th><th>Device</th><th>°C</th><th>RH %</th><th>Status</th></tr></thead><tbody id=\"rows\"></tbody></table></section><script>async function refresh(){try{const r=await fetch('/api/telemetry',{cache:'no-store'});if(!r.ok)throw Error();const data=await r.json();const latest=document.getElementById('latest');const rows=document.getElementById('rows');rows.replaceChildren();if(!data.length){latest.textContent='Waiting for telemetry…';return;}const x=data.at(-1);latest.textContent=x.device_id+' | '+x.temperature_c+' °C | '+x.humidity_pct+'% RH | '+x.status+(Date.now()-Date.parse(x.received_at)>15000?' | STALE':'');latest.className=x.status==='ALERT'?'alert':'';for(const a of data.slice(-12).reverse()){const tr=document.createElement('tr');for(const v of [a.received_at,a.device_id,a.temperature_c,a.humidity_pct,a.status]){const td=document.createElement('td');td.textContent=v;tr.append(td)}rows.append(tr)}const chart=document.getElementById('chart');chart.replaceChildren();const ns='http://www.w3.org/2000/svg';const vals=data.slice(-60).map(a=>a.temperature_c);const min=Math.min(20,...vals),max=Math.max(60,...vals);const y=v=>160-140*(v-min)/(max-min);const line=document.createElementNS(ns,'polyline');line.setAttribute('points',vals.map((v,i)=>(20+760*i/Math.max(1,vals.length-1))+','+y(v)).join(' '));line.setAttribute('stroke','#176b9b');line.setAttribute('stroke-width','2');line.setAttribute('fill','none');chart.append(line)}catch(e){document.getElementById('latest').textContent='Telemetry unavailable'}}refresh();setInterval(refresh,2000);</script></html>",
+    "output": "str",
+    "x": 400,
+    "y": 300,
+    "wires": [
+      [
+        "response"
+      ]
+    ]
+  },
+  {
+    "id": "response",
+    "type": "http response",
+    "z": "tab",
+    "name": "HTTP response",
+    "statusCode": "",
+    "headers": {},
+    "x": 680,
+    "y": 240,
+    "wires": []
+  }
+]
