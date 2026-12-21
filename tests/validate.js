@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const flow=JSON.parse(fs.readFileSync('flows.json')).find(n=>n.id==='validate');
+const state={}; const context={get:k=>state[k],set:(k,v)=>state[k]=v};
+const run=new Function('msg','flow',flow.func);
+const msg=(t,h)=>({payload:{device_id:'motor-01',temperature_c:t,humidity_pct:h}});
+assert.equal(run(msg(35,60),context).payload.status,'NORMAL');
+assert.equal(run(msg(50,60),context).payload.status,'ALERT');
+assert.equal(run(msg(30,80),context).payload.status,'ALERT');
+assert.equal(run(msg(30,101),context),null);
+assert.equal(run({payload:'bad'},context),null);
+for(let i=0;i<105;i++) run(msg(30,60),context);
+assert.equal(state.history.length,100);
+console.log('Sensor validation tests passed');
